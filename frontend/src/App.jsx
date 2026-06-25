@@ -1,10 +1,16 @@
 import { useMemo, useRef, useState, useEffect } from 'react';
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
-import logoImage from '../../aeddfb69-7179-4fc8-a99c-fcd9990b35d0.jpg';
+import logoImage from './assets/zillgen-logo.jpg';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL ||
+  (window.location.hostname.endsWith('.onrender.com')
+    ? 'https://memo-backend-2wrb.onrender.com/api'
+    : 'http://localhost:5000/api');
 const ORDER_NUMBER_PREFIX = 'ZG-ORD-2026';
+const PDF_MAX_SIZE_BYTES = 2 * 1024 * 1024;
+const PDF_QUALITY_STEPS = [0.84, 0.76, 0.68, 0.6];
 const currencyFormatter = new Intl.NumberFormat('en-IN', {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
@@ -40,6 +46,14 @@ const formatDate = (value) => {
   return Number.isNaN(date.getTime()) ? value : dateFormatter.format(date);
 };
 
+const toDateInputValue = (value) => {
+  if (!value) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
+};
+
 const getRecordId = (record) => {
   if (!record?._id) return '';
   if (typeof record._id === 'string') return record._id;
@@ -55,7 +69,7 @@ const initialMemo = {
   reference: '',
   signatureName: '',
   orderNumberSuffix: '0001',
-  vatPercent: '15',
+  vatPercent: '0',
   discount: '0',
   deliveryCharge: '0',
   items: [
@@ -84,8 +98,8 @@ const createMemoFromRecord = (record) => {
     customerName: record.customerName || '',
     customerAddress: record.customerAddress || '',
     invoiceNumber: record.invoiceNumber || generateInvoiceNumber(),
-    invoiceDate: record.invoiceDate || '',
-    paymentDueDate: record.paymentDueDate || '',
+    invoiceDate: toDateInputValue(record.invoiceDate),
+    paymentDueDate: toDateInputValue(record.paymentDueDate),
     reference: record.reference || '',
     signatureName: record.signatureName || '',
     orderNumberSuffix: getOrderNumberSuffix(record),
@@ -103,8 +117,14 @@ const createMemoFromRecord = (record) => {
   };
 };
 
+const createBlankMemo = () => ({
+  ...initialMemo,
+  invoiceNumber: generateInvoiceNumber(),
+  items: initialMemo.items.map((item) => ({ ...item })),
+});
+
 function App() {
-  const [memo, setMemo] = useState(initialMemo);
+  const [memo, setMemo] = useState(() => createBlankMemo());
   const [isCreated, setIsCreated] = useState(false);
   const [nextId, setNextId] = useState(2);
   const [saveStatus, setSaveStatus] = useState('');
@@ -112,6 +132,8 @@ function App() {
   const [showRecords, setShowRecords] = useState(false);
   const [recordsStatus, setRecordsStatus] = useState('');
   const [isLoadingRecords, setIsLoadingRecords] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [downloadAfterPreview, setDownloadAfterPreview] = useState(false);
   const memoRef = useRef(null);
 
   useEffect(() => {
@@ -202,6 +224,12 @@ function App() {
   };
 
   const handleRemoveItem = (itemId) => {
+    const itemIndex = memo.items.findIndex((item) => item.id === itemId);
+    const productName = itemIndex >= 0 ? `Product ${itemIndex + 1}` : 'this product';
+    const shouldRemove = window.confirm(`Are you sure you want to remove ${productName}?`);
+
+    if (!shouldRemove) return;
+
     setMemo((prev) => ({
       ...prev,
       items: prev.items.filter((item) => item.id !== itemId),
@@ -216,6 +244,16 @@ function App() {
     setIsCreated(false);
   };
 
+  const handleNewInvoice = () => {
+    setMemo(createBlankMemo());
+    setNextId(2);
+    setIsCreated(false);
+    setShowRecords(false);
+    setSaveStatus('');
+    setRecordsStatus('');
+    setDownloadAfterPreview(false);
+  };
+
   const handleDownload = async () => {
     if (!memoRef.current) return;
 
@@ -226,26 +264,39 @@ function App() {
       await new Promise((resolve) => requestAnimationFrame(resolve));
 
       const canvas = await html2canvas(invoiceElement, {
-        scale: 2,
+        scale: 1.35,
         useCORS: true,
         backgroundColor: '#ffffff',
         windowWidth: 1100,
         windowHeight: invoiceElement.scrollHeight,
       });
 
-      const imgData = canvas.toDataURL('image/png');
-      const pdf = new jsPDF('p', 'mm', 'a4');
-      const pageWidth = pdf.internal.pageSize.getWidth();
-      const pageHeight = pdf.internal.pageSize.getHeight();
-      const fitRatio = Math.min(pageWidth / canvas.width, pageHeight / canvas.height);
-      const imageWidth = canvas.width * fitRatio;
-      const imageHeight = canvas.height * fitRatio;
-      const xPosition = (pageWidth - imageWidth) / 2;
-      const yPosition = (pageHeight - imageHeight) / 2;
+      for (const quality of PDF_QUALITY_STEPS) {
+        const imgData = canvas.toDataURL('image/jpeg', quality);
+        const pdf = new jsPDF({
+          orientation: 'p',
+          unit: 'mm',
+          format: 'a4',
+          compress: true,
+        });
+        const pageWidth = pdf.internal.pageSize.getWidth();
+        const pageHeight = pdf.internal.pageSize.getHeight();
+        const fitRatio = Math.min(pageWidth / canvas.width, pageHeight / canvas.height);
+        const imageWidth = canvas.width * fitRatio;
+        const imageHeight = canvas.height * fitRatio;
+        const xPosition = (pageWidth - imageWidth) / 2;
+        const yPosition = (pageHeight - imageHeight) / 2;
 
-      pdf.addImage(imgData, 'PNG', xPosition, yPosition, imageWidth, imageHeight);
+        pdf.addImage(imgData, 'JPEG', xPosition, yPosition, imageWidth, imageHeight, undefined, 'FAST');
 
-      pdf.save(`${memo.invoiceNumber || 'ZillGen_Invoice'}.pdf`);
+        const pdfBlob = pdf.output('blob');
+        const isLastQuality = quality === PDF_QUALITY_STEPS[PDF_QUALITY_STEPS.length - 1];
+
+        if (pdfBlob.size <= PDF_MAX_SIZE_BYTES || isLastQuality) {
+          pdf.save(`${memo.invoiceNumber || 'ZillGen_Invoice'}.pdf`);
+          break;
+        }
+      }
     } finally {
       invoiceElement.classList.remove('is-exporting');
     }
@@ -296,22 +347,36 @@ function App() {
   };
 
   const handleSave = async () => {
+    if (isSaving) return;
+
     try {
+      setIsSaving(true);
       setSaveStatus('Saving invoice to MongoDB...');
+      const invoiceData = buildInvoiceData();
 
       const response = await fetch(`${API_BASE_URL}/invoices`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(buildInvoiceData()),
+        body: JSON.stringify(invoiceData),
       });
 
       if (!response.ok) {
         throw new Error('Could not save invoice');
       }
 
-      setSaveStatus('Invoice saved to MongoDB.');
+      const savedResult = await response.json();
+      const savedRecord = {
+        ...invoiceData,
+        _id: savedResult.insertedId,
+        createdAt: new Date().toISOString(),
+      };
+
+      setRecords((prev) => [savedRecord, ...prev]);
+      setSaveStatus('Invoice saved. Downloading PDF...');
+      await handleDownload();
+      setSaveStatus('Invoice saved to records and PDF downloaded.');
 
       if (showRecords) {
         await fetchRecords();
@@ -319,6 +384,8 @@ function App() {
     } catch (error) {
       console.error(error);
       setSaveStatus('Save failed. Make sure backend server is running.');
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -332,15 +399,24 @@ function App() {
     setRecordsStatus('');
   };
 
-  const handlePreviewRecord = (record) => {
+  const handlePreviewRecord = (record, shouldDownload = false) => {
     const recordMemo = createMemoFromRecord(record);
     const maxItemId = recordMemo.items.reduce((maxId, item) => Math.max(maxId, Number(item.id) || 0), 0);
 
     setMemo(recordMemo);
     setNextId(maxItemId + 1);
     setIsCreated(true);
-    setSaveStatus(`Previewing saved invoice ${record.invoiceNumber || ''}.`);
+    setSaveStatus(
+      shouldDownload
+        ? `Downloading saved invoice ${record.invoiceNumber || ''}.`
+        : `Previewing saved invoice ${record.invoiceNumber || ''}.`
+    );
+    setDownloadAfterPreview(shouldDownload);
     setShowRecords(false);
+  };
+
+  const handleDownloadRecord = (record) => {
+    handlePreviewRecord(record, true);
   };
 
   const handleDeleteRecord = async (record) => {
@@ -372,6 +448,37 @@ function App() {
       setRecordsStatus('Delete failed. Make sure backend server is running.');
     }
   };
+
+  useEffect(() => {
+    if (!downloadAfterPreview || showRecords || !isCreated || !memoRef.current) return undefined;
+
+    let isActive = true;
+
+    const downloadRecord = async () => {
+      try {
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await handleDownload();
+
+        if (isActive) {
+          setSaveStatus(`Downloaded saved invoice ${memo.invoiceNumber || ''}.`);
+          setDownloadAfterPreview(false);
+        }
+      } catch (error) {
+        console.error(error);
+
+        if (isActive) {
+          setSaveStatus('Download failed.');
+          setDownloadAfterPreview(false);
+        }
+      }
+    };
+
+    downloadRecord();
+
+    return () => {
+      isActive = false;
+    };
+  }, [downloadAfterPreview, showRecords, isCreated, memo.invoiceNumber]);
 
   if (showRecords) {
     return (
@@ -423,6 +530,9 @@ function App() {
                       <div className="record-actions">
                         <button type="button" onClick={() => handlePreviewRecord(record)} className="preview-button">
                           Preview
+                        </button>
+                        <button type="button" onClick={() => handleDownloadRecord(record)} className="download">
+                          Download
                         </button>
                         <button type="button" onClick={() => handleDeleteRecord(record)} className="danger-button">
                           Delete
@@ -505,7 +615,7 @@ function App() {
             value={memo.vatPercent}
             onChange={handleChange}
             disabled={isCreated}
-            placeholder="15"
+            placeholder="0"
             min="0"
             step="0.01"
           />
@@ -547,6 +657,7 @@ function App() {
             onChange={handleChange}
             disabled={isCreated}
             placeholder="Enter authorized signatory"
+            className="signature-input"
           />
         </label>
 
@@ -575,12 +686,11 @@ function App() {
         <label>
           Payment Due Date
           <input
-            type="text"
+            type="date"
             name="paymentDueDate"
             value={memo.paymentDueDate}
             onChange={handleChange}
             disabled={isCreated}
-            placeholder="mm/dd/yyyy"
           />
         </label>
 
@@ -673,22 +783,24 @@ function App() {
 
         <div className="button-row">
           {isCreated ? (
-            <button type="button" onClick={handleEdit} className="secondary">
-              Edit
-            </button>
+            <>
+              <button type="button" onClick={handleEdit} className="secondary">
+                Edit
+              </button>
+              <button type="button" onClick={handleSave} className="secondary" disabled={isSaving}>
+                {isSaving ? 'Saving...' : 'Save'}
+              </button>
+              <button type="button" onClick={handleNewInvoice} className="primary">
+                New Invoice
+              </button>
+            </>
           ) : (
             <button type="button" onClick={handleCreate} className="primary">
               Create
             </button>
           )}
-          <button type="button" onClick={handleSave} className="secondary">
-            Save
-          </button>
           <button type="button" onClick={handleOpenRecords} className="record">
             Record
-          </button>
-          <button type="button" onClick={handleDownload} className="download">
-            Download PDF
           </button>
         </div>
         {saveStatus && <p className="save-status">{saveStatus}</p>}
@@ -728,11 +840,11 @@ function App() {
               </div>
               <div>
                 <span>Invoice Date</span>
-                <strong>{memo.invoiceDate || '21 May 2024'}</strong>
+                <strong>{memo.invoiceDate ? formatDate(memo.invoiceDate) : '21 May 2024'}</strong>
               </div>
               <div>
                 <span>Payment Due Date</span>
-                <strong>{memo.paymentDueDate || 'mm/dd/yyyy'}</strong>
+                <strong>{memo.paymentDueDate ? formatDate(memo.paymentDueDate) : 'Not set'}</strong>
               </div>
               <div>
                 <span>Reference</span>

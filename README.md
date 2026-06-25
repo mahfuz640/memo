@@ -40,16 +40,40 @@ cd backend
 npm install
 npm run dev
 ```
-The backend will run on `http://localhost:4000`
+The backend will run on `http://localhost:5000`
 
 ## Environment Variables
 
 **Backend (.env in `backend/` folder):**
 ```
-MONGODB_URI=mongodb+srv://zillgenbd_memo:R@bbi2027@cluster0.cm8gqvn.mongodb.net/
+MONGODB_URI=your_mongodb_connection_string
 DB_NAME=memo
-PORT=4000
+PORT=5000
 ```
+
+**Frontend production (`frontend/.env.production`):**
+```
+VITE_API_URL=https://memo-backend-2wrb.onrender.com/api
+```
+
+## Render Deployment
+
+Frontend Static Site settings:
+```
+Root Directory: frontend
+Build Command: npm ci && npm run build
+Publish Directory: dist
+Environment Variable: VITE_API_URL=https://memo-backend-2wrb.onrender.com/api
+```
+
+If the Render frontend service has no Root Directory set, use these instead:
+```
+Build Command: cd frontend && npm ci && npm run build
+Publish Directory: frontend/dist
+```
+
+For this repository, `render.yaml` also defines the frontend static site with `runtime: static`, `rootDir: frontend`,
+`staticPublishPath: ./dist`, and an SPA rewrite to `/index.html`.
 
 ## Features
 

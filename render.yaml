@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: memo-1-531p
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    envVars:
+      - key: VITE_API_URL
+        value: https://memo-backend-2wrb.onrender.com/api
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
